@@ -1,0 +1,16 @@
+# Python-generated files
+__pycache__/
+*.py[oc]
+build/
+dist/
+wheels/
+*.egg-info
+
+# Virtual environments
+.venv
+
+# Settings and logs
+data/
+
+# Shortcut created by make-shortcut.bat (machine-specific paths)
+*.lnk
