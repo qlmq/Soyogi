@@ -4,6 +4,8 @@
 
 ケース・CPU・GPUのファンの回転数を、固定の値か温度に合わせたカーブで決めてプリセットに保存し、まとめて切り替えるWindows用アプリです。
 
+<img src="images/screenshot.ja.png" width="839" alt="Soyogiの画面。左にファンの一覧、右にケースファンの2本の温度カーブ">
+
 ## 必要なもの
 
 - Windows 11、[uv](https://docs.astral.sh/uv/)（Python 3.15と必要なライブラリはuvが用意します）

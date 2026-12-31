@@ -4,6 +4,8 @@ English | [日本語](docs/README.ja.md)
 
 A Windows app that sets the speeds of case, CPU and GPU fans, either fixed or following temperatures with curves, saves them as presets, and switches them all at once.
 
+<img src="docs/images/screenshot.png" width="839" alt="The Soyogi window: the list of fans on the left, and the two temperature curves of the case fans on the right">
+
 ## Requirements
 
 - Windows 11 and [uv](https://docs.astral.sh/uv/), which takes care of Python 3.15 and the libraries

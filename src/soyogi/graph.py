@@ -17,7 +17,7 @@ from soyogi.i18n import tr
 WIDTH, HEIGHT = 380, 220
 TEMP_MIN, TEMP_MAX = 20, 100  # Horizontal axis
 GRAB = 10  # Distance within which a point or line can be grabbed
-MARGINS = (36, 12, 12, 24)  # Space around the plot (left, top, right, bottom)
+MARGINS = (42, 12, 16, 24)  # Space around the plot (left, top, right, bottom)
 
 
 class Graph(QWidget):
