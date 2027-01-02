@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 from collections import deque
+from collections.abc import Callable
 from dataclasses import dataclass, replace
+from enum import StrEnum
 from itertools import pairwise
 
 HOLD = 10  # Default time to hold the speed before lowering it (seconds)
@@ -11,20 +13,66 @@ FALL_STEP = 3  # How much to lower the speed at a time (%)
 BLIND_POLLS = 5  # After this many failed readings in a row, use the curve's highest speed
 
 
+class Shape(StrEnum):
+    """How the speed goes from one point to the next. None of them goes beyond the two speeds."""
+
+    LINEAR = "linear"
+    STEP = "step"  # Keeps the speed until the next point
+    SLOW_ENDS = "slow-ends"
+    FAST_START = "fast-start"
+    FAST_END = "fast-end"
+    SMOOTH = "smooth"  # Also passes through the points without a bend
+
+
+# From 0-1 of the way in temperature to 0-1 of the way in speed
+_EASINGS: dict[Shape, Callable[[float], float]] = {
+    Shape.LINEAR: lambda t: t,
+    Shape.STEP: lambda t: 0,
+    Shape.SLOW_ENDS: lambda t: t * t * (3 - 2 * t),
+    Shape.FAST_START: lambda t: 1 - (1 - t) ** 3,
+    Shape.FAST_END: lambda t: t**3,
+}
+
+
 @dataclass(frozen=True)
 class Curve:
     points: tuple[tuple[int, int], ...]  # (temperature, speed %), coolest first
     temps: tuple[str, ...]  # Ids of the temperatures to follow; the highest one counts
     hold: int = HOLD  # Seconds from needing less speed until actually lowering it
+    shapes: tuple[Shape, ...] = ()  # Between each point and the next; all linear if left out
+
+    def __post_init__(self) -> None:
+        count = len(self.points) - 1
+        if not self.shapes:
+            object.__setattr__(self, "shapes", (Shape.LINEAR,) * count)
+        elif len(self.shapes) != count:
+            raise ValueError(f"{len(self.points)} points cannot have {len(self.shapes)} shapes")
 
     def at(self, temp: float) -> float:
         """Beyond the end points, the speed stays at theirs."""
         if temp <= self.points[0][0]:
             return self.points[0][1]
-        for (x0, y0), (x1, y1) in pairwise(self.points):
+        for i, ((x0, y0), (x1, y1)) in enumerate(pairwise(self.points)):
             if temp < x1:
-                return y0 + (y1 - y0) * (temp - x0) / (x1 - x0)
+                t = (temp - x0) / (x1 - x0)
+                if self.shapes[i] is Shape.SMOOTH:
+                    return self._smooth(i, t)
+                return y0 + (y1 - y0) * _EASINGS[self.shapes[i]](t)
         return self.points[-1][1]
+
+    def _smooth(self, index: int, t: float) -> float:
+        """A cubic Hermite spline."""
+        (x0, y0), (x1, y1) = self.points[index : index + 2]
+        bend = self._slope(index) * t * (1 - t) ** 2 - self._slope(index + 1) * t * t * (1 - t)
+        return y0 + (y1 - y0) * t * t * (3 - 2 * t) + (x1 - x0) * bend
+
+    def _slope(self, index: int) -> float:
+        """Slope at a point. The harmonic mean is low enough for the speed never to overshoot."""
+        if not 0 < index < len(self.points) - 1:
+            return 0  # Level beyond the end points
+        (x0, y0), (x1, y1), (x2, y2) = self.points[index - 1 : index + 2]
+        before, after = (y1 - y0) / (x1 - x0), (y2 - y1) / (x2 - x1)
+        return 2 * before * after / (before + after) if before * after > 0 else 0
 
     @property
     def highest(self) -> int:
@@ -38,6 +86,7 @@ class Curve:
             "points": [list(point) for point in self.points],
             "temps": list(self.temps),
             "hold": self.hold,
+            "shapes": list(self.shapes),
         }
 
     @classmethod
@@ -48,7 +97,8 @@ class Curve:
         hold = int(data.get("hold", HOLD))
         if hold < 0:
             raise ValueError(f"Invalid hold time: {hold}")
-        return cls(points, tuple(data["temps"]), hold)
+        shapes = tuple(Shape(shape) for shape in data.get("shapes", ()))
+        return cls(points, tuple(data["temps"]), hold, shapes)
 
 
 @dataclass(frozen=True)

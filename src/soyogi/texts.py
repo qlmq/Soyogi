@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 
+from soyogi.curve import Shape
 from soyogi.i18n import tr
 
 
@@ -30,6 +31,17 @@ def duration(seconds: int) -> str:
 
 def auto(is_gpu: bool) -> str:
     return tr("Driver control") if is_gpu else tr("BIOS control")
+
+
+def shape(shape: Shape) -> str:
+    return {
+        Shape.LINEAR: tr("Linear"),
+        Shape.STEP: tr("Step"),
+        Shape.SLOW_ENDS: tr("Slow start and end"),
+        Shape.FAST_START: tr("Fast start"),
+        Shape.FAST_END: tr("Fast end"),
+        Shape.SMOOTH: tr("Smooth"),
+    }[shape]
 
 
 def escaped(name: str) -> str:

@@ -1,10 +1,11 @@
 import json
 from dataclasses import replace
+from itertools import pairwise
 
 import pytest
 from helpers import LINE
 
-from soyogi.curve import BLIND_POLLS, Curve, CurveSet, Follower, SetFollower
+from soyogi.curve import BLIND_POLLS, Curve, CurveSet, Follower, SetFollower, Shape
 
 
 class Clock:
@@ -33,11 +34,57 @@ def test_curve_interpolates_and_is_flat_outside():
         {"points": [[50, 40], [50, 60]], "temps": []},
         {"points": [], "temps": []},
         {"points": [[50, 40]], "temps": [], "hold": -1},
+        {"points": [[50, 40], [60, 50]], "temps": [], "shapes": ["round"]},
+        {"points": [[50, 40], [60, 50]], "temps": [], "shapes": ["step", "step"]},
     ],
 )
 def test_impossible_curves_are_rejected(data):
     with pytest.raises(ValueError):
         Curve.from_json(data)
+
+
+@pytest.mark.parametrize(
+    ("shape", "speeds"),
+    [  # At 45, 50, 55, 60 and 70 degrees
+        (Shape.LINEAR, [35, 40, 45, 50, 75]),
+        (Shape.STEP, [30, 30, 30, 50, 50]),
+        (Shape.SLOW_ENDS, [33.125, 40, 46.875, 50, 75]),
+        (Shape.FAST_START, [41.5625, 47.5, 49.6875, 50, 93.75]),
+        (Shape.FAST_END, [30.3125, 32.5, 38.4375, 50, 56.25]),
+    ],
+)
+def test_shapes_between_points(shape, speeds):
+    curve = replace(LINE, shapes=(shape, shape))
+    assert [curve.at(t) for t in (45, 50, 55, 60, 70)] == speeds
+    assert Curve.from_json(json.loads(json.dumps(curve.to_json()))) == curve
+
+
+def test_each_line_has_its_own_shape():
+    curve = replace(LINE, shapes=(Shape.STEP, Shape.LINEAR))
+    assert [curve.at(t) for t in (59.9, 60, 70)] == [30, 50, 75]
+
+
+def test_curves_saved_before_there_were_shapes_are_linear():
+    data = {"points": [[40, 30], [60, 50], [80, 100]], "temps": ["t"], "hold": 10}
+    assert Curve.from_json(data) == LINE
+
+
+@pytest.mark.parametrize("shape", Shape)
+def test_speed_never_falls_with_heat_or_passes_the_points(shape):
+    points = ((30, 20), (31, 60), (50, 60), (52, 61), (90, 100))
+    curve = Curve(points, ("t",), shapes=(shape,) * 4)
+    speeds = [curve.at(20 + i / 20) for i in range(1600)]
+    assert all(b >= a - 1e-9 for a, b in pairwise(speeds))
+    assert min(speeds) >= 20 and max(speeds) <= 100
+    assert [curve.at(temp) for temp, _ in points] == [percent for _, percent in points]
+
+
+def test_smooth_curve_has_no_bends_at_its_points():
+    curve = replace(LINE, shapes=(Shape.SMOOTH, Shape.SMOOTH))
+    for temp in (40, 60, 80):
+        before = curve.at(temp) - curve.at(temp - 0.001)
+        after = curve.at(temp + 0.001) - curve.at(temp)
+        assert after == pytest.approx(before, abs=1e-5)
 
 
 def test_follower_ignores_spikes_and_falls_slowly():

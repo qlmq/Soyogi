@@ -1,3 +1,5 @@
+from dataclasses import replace
+
 import pytest
 from helpers import (
     CHASSIS,
@@ -19,7 +21,7 @@ from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
 from soyogi.config import Config, TempSettings
-from soyogi.curve import Curve, CurveSet
+from soyogi.curve import Curve, CurveSet, Shape
 from soyogi.editor import APPLY_DELAY_MS
 
 LEFT, RIGHT = Qt.MouseButton.LeftButton, Qt.MouseButton.RightButton
@@ -150,6 +152,81 @@ def test_points_can_be_moved_with_the_keys(make):
     assert graph.curve.points[1] == (61, 55)
     QTest.keyClick(graph, Qt.Key.Key_Delete)
     assert graph.curve.points == ((40, 30), (80, 100))
+
+
+def choose_shape(editor, position, text, whole=False):
+    """Pick from the menu that a right-click on the line opens."""
+    QTest.mousePress(editor.graph, RIGHT, pos=at(editor.graph, *position))
+    menu = editor.shape_menu
+    assert menu.isVisible()
+    menu = editor.all_shapes_menu if whole else menu
+    action = next(a for a in menu.actions() if a.text() == text)
+    editor.shape_menu.close()
+    action.trigger()
+
+
+def test_shape_of_a_line_is_chosen_with_a_right_click(make):
+    controller, _ = make()
+    controller.set_targets({CHASSIS: one(LINE, SSD)})
+    _, editor = open_editor(controller, CHASSIS)
+    graph = editor.graph
+    QTest.mousePress(graph, RIGHT, pos=at(graph, 50, 40))
+    menu = editor.shape_menu
+    assert [a.text() for a in menu.actions() if a.isChecked()] == ["Linear"]
+    assert graph._marked == 0
+    step = next(a for a in menu.actions() if a.text() == "Step")
+    QTest.mouseClick(menu, LEFT, pos=menu.actionGeometry(step).center())
+    assert not menu.isVisible() and graph._marked is None
+    assert controller.targets[CHASSIS].curves[0].shapes == (Shape.STEP, Shape.LINEAR)
+
+    choose_shape(editor, (60, 35), "Smooth")  # The upright part of the step
+    assert graph.curve.shapes == (Shape.SMOOTH, Shape.LINEAR)
+    choose_shape(editor, (70, 75), "Fast end", whole=True)
+    assert graph.curve.shapes == (Shape.FAST_END, Shape.FAST_END)
+    editor.undo(), editor.undo()
+    assert graph.curve.shapes == (Shape.STEP, Shape.LINEAR)
+    for elsewhere in ((30, 30), (90, 100), (70, 20)):
+        QTest.mousePress(graph, RIGHT, pos=at(graph, *elsewhere))
+        assert not menu.isVisible()
+
+
+def test_shapes_stay_with_their_lines_when_points_come_and_go(make):
+    controller, _ = make()
+    curve = replace(LINE, temps=(SSD,), shapes=(Shape.STEP, Shape.SMOOTH))
+    controller.set_targets({CHASSIS: CurveSet((curve,))})
+    _, editor = open_editor(controller, CHASSIS)
+    graph = editor.graph
+    step, smooth = Shape.STEP, Shape.SMOOTH
+    drag(graph, (60, 50), (62, 55))
+    assert graph.curve.shapes == (step, smooth)
+    for position, shapes in (
+        ((50, 40), (step, step, smooth)),
+        ((70, 80), (step, step, smooth, smooth)),
+        ((30, 30), (step, step, step, smooth, smooth)),
+        ((90, 100), (step, step, step, smooth, smooth, smooth)),
+    ):
+        QTest.mouseDClick(graph, LEFT, pos=at(graph, *position))
+        QTest.mouseRelease(graph, LEFT, pos=at(graph, *position))
+        assert graph.curve.shapes == shapes
+    for index, shapes in (
+        (6, (step, step, step, smooth, smooth)),
+        (0, (step, step, smooth, smooth)),
+        (2, (step, step, smooth)),  # The line before the point takes over
+    ):
+        graph._remove_point(index)
+        assert graph.curve.shapes == shapes
+
+
+def test_menu_of_shapes_closes_when_the_settings_are_replaced(make):
+    controller, _ = make()
+    controller.set_targets({CHASSIS: 40})
+    controller.save_preset("Fixed")
+    controller.set_targets({CHASSIS: one(LINE, SSD)})
+    _, editor = open_editor(controller, CHASSIS)
+    QTest.mousePress(editor.graph, RIGHT, pos=at(editor.graph, 50, 40))
+    assert editor.shape_menu.isVisible()
+    controller.apply_preset("Fixed")
+    assert not editor.shape_menu.isVisible() and editor.graph.value == 40
 
 
 def test_source_temperatures_can_be_chosen(make):

@@ -35,6 +35,7 @@ Click a fan or group in the list on the left to change its settings in the edit 
 - **Fixed**: drag the line in the graph up or down, or enter a number.
 - **Curve**: the speed follows the temperature.
   - Drag points to move them, double-click to add one, and right-click to delete one. The arrow keys move the selected point by 1 (by 5 with Shift), and Delete deletes it.
+  - Right-click the line between two points to choose how the speed goes from one to the other: linear, step, slow start and end, fast start, fast end or smooth. "Whole curve" in the same menu changes all the lines of the curve at once. "Step" keeps the speed until the temperature of the next point. No shape goes beyond the speeds of the two points.
   - The arrow on the button next to "Follow" chooses the temperatures to follow, such as those of the CPU, the GPU or a disk. With more than one, the highest counts.
   - The + button adds curves, up to four per fan. Each follows its own temperatures, and the one that asks for the highest speed is used. Select the curve to edit by clicking its button or its line.
   - The yellow dots in the graph show the speed each curve is asking for now, and the dotted horizontal line shows the actual speed.

@@ -5,13 +5,13 @@ from __future__ import annotations
 from dataclasses import replace
 from itertools import pairwise
 
-from PySide6.QtCore import QPointF, QRectF, Qt, Signal
+from PySide6.QtCore import QLineF, QPoint, QPointF, QRectF, Qt, Signal
 from PySide6.QtGui import QColor, QPainter, QPen, QPolygonF
 from PySide6.QtWidgets import QWidget
 
 from soyogi import theme
 from soyogi.config import Value
-from soyogi.curve import Curve, CurveSet
+from soyogi.curve import Curve, CurveSet, Shape
 from soyogi.i18n import tr
 
 WIDTH, HEIGHT = 380, 220
@@ -26,6 +26,7 @@ class Graph(QWidget):
     started = Signal()  # A new operation begins; changes from here on are undone as one step
     edited = Signal()
     curve_selected = Signal()
+    shape_requested = Signal(int, QPoint)  # To choose the shape after this point; where to ask
 
     def __init__(self) -> None:
         super().__init__()
@@ -41,7 +42,8 @@ class Graph(QWidget):
         self.is_dragging = False
         self._selected: int | None = None  # The selected point
         self._hovered = False
-        self._origin: list[tuple[int, int]] = []  # Points at the start of the drag
+        self._origin: Curve | None = None  # At the start of the drag
+        self._marked: int | None = None  # The point after which the line is emphasized
 
     def set_value(self, value: Value) -> None:
         self.value = value
@@ -51,6 +53,11 @@ class Graph(QWidget):
                 self._selected = None
         else:
             self._selected = None
+        self.update()
+
+    def mark(self, index: int | None) -> None:
+        """Emphasize the line from this point to the next."""
+        self._marked = index
         self.update()
 
     @property
@@ -105,42 +112,69 @@ class Graph(QWidget):
         """The curve at that position. Where they overlap, the one being edited comes first."""
         if not self._plot().contains(position):
             return None
-        temp = self._temp_at(position.x())
         curves = self.value.curves
         for i in sorted(range(len(curves)), key=lambda i: i != self.index):
-            line = self._to_pixel(temp, curves[i].at(temp))
-            on_line = abs(line.y() - position.y()) <= GRAB
-            if on_line or self._point_at(position, curves[i]) is not None:
+            if (
+                _distance(position, self._line(curves[i])) <= GRAB
+                or self._point_at(position, curves[i]) is not None
+            ):
                 return i
         return None
 
+    def _section_at(self, position: QPointF) -> int | None:
+        """The point after which the line passes that position."""
+        distances = [
+            (_distance(position, self._section(self.curve, i)), i)
+            for i in range(len(self.curve.shapes))
+        ]
+        distance, index = min(distances, default=(GRAB + 1, 0))
+        return index if distance <= GRAB else None
+
+    def _section(self, curve: Curve, index: int) -> list[QPointF]:
+        """The line from a point to the next."""
+        (x0, y0), (x1, y1) = curve.points[index : index + 2]
+        shape = curve.shapes[index]
+        if shape is Shape.LINEAR:
+            path = [(x0, y0)]
+        elif shape is Shape.STEP:
+            path = [(x0, y0), (x1, y0)]
+        else:
+            count = max(16, 2 * (x1 - x0))
+            temps = [x0 + (x1 - x0) * i / count for i in range(count)]
+            path = [(temp, curve.at(temp)) for temp in temps]
+        return [self._to_pixel(*point) for point in [*path, (x1, y1)]]
+
     def _line(self, curve: Curve) -> list[QPointF]:
-        points = curve.points
-        path = [(TEMP_MIN, points[0][1]), *points, (TEMP_MAX, points[-1][1])]
-        return [self._to_pixel(*point) for point in path]
+        start, end = curve.points[0], curve.points[-1]
+        line = [self._to_pixel(TEMP_MIN, start[1]), self._to_pixel(*start)]
+        for i in range(len(curve.shapes)):
+            line += self._section(curve, i)[1:]
+        return [*line, self._to_pixel(TEMP_MAX, end[1])]
 
     def _on_line(self, position: QPointF) -> bool:
         return abs(self._to_pixel(TEMP_MIN, self.value).y() - position.y()) <= GRAB
 
     # --- Editing ---
 
-    def _set_points(self, points: list[tuple[int, int]]) -> None:
-        points = [(temp, self._limited(percent)) for temp, percent in points]
-        if tuple(points) != self.curve.points:
-            self.value = self.with_curve(replace(self.curve, points=tuple(points)))
+    def _set_points(self, points: list[tuple[int, int]], shapes: tuple[Shape, ...]) -> None:
+        points = tuple((temp, self._limited(percent)) for temp, percent in points)
+        curve = replace(self.curve, points=points, shapes=shapes)
+        if curve != self.curve:
+            self.value = self.with_curve(curve)
             self.edited.emit()
         self.update()
 
     def _move_point(self, index: int, temp: int, percent: int) -> None:
         """Stay between the neighbors, moving other points so that speed never falls with heat."""
-        origin = self._origin
+        origin = self._origin.points
         first = origin[index - 1][0] + 1 if index > 0 else TEMP_MIN
         last = origin[index + 1][0] - 1 if index + 1 < len(origin) else TEMP_MAX
         percent = self._limited(percent)
         self._set_points(
             [(t, min(p, percent)) for t, p in origin[:index]]
             + [(min(last, max(first, temp)), percent)]
-            + [(t, max(p, percent)) for t, p in origin[index + 1 :]]
+            + [(t, max(p, percent)) for t, p in origin[index + 1 :]],
+            self._origin.shapes,
         )
 
     def _add_point(self, temp: int, percent: int) -> bool:
@@ -149,15 +183,22 @@ class Graph(QWidget):
             return False
         self._selected = sum(t < temp for t, _ in points)
         points.insert(self._selected, (temp, percent))
-        self._origin = points
+        shapes = list(self.curve.shapes)
+        if shapes:  # Both sides get the shape of the line that is divided or extended
+            divided = min(max(self._selected - 1, 0), len(shapes) - 1)
+            shapes.insert(divided, shapes[divided])
+        self._origin = replace(self.curve, points=tuple(points), shapes=tuple(shapes))
         self._move_point(self._selected, temp, percent)
         return True
 
     def _remove_point(self, index: int) -> None:
-        if len(self.curve.points) > 2:
+        points, shapes = list(self.curve.points), list(self.curve.shapes)
+        if len(points) > 2:
             self._selected = None
             self.is_dragging = False  # It may be the one being dragged
-            self._set_points([p for i, p in enumerate(self.curve.points) if i != index])
+            del points[index]
+            del shapes[min(index, len(shapes) - 1)]  # The line before the point keeps its shape
+            self._set_points(points, tuple(shapes))
 
     def _set_level(self, percent: int) -> None:
         percent = self._limited(percent)
@@ -173,11 +214,14 @@ class Graph(QWidget):
             if self._point_at(position) is None and (other := self._curve_at(position)) is not None:
                 self.select_curve(other)
             index = self._point_at(position)
-            if event.button() == Qt.MouseButton.RightButton and index is not None:
-                self._remove_point(index)
+            if event.button() == Qt.MouseButton.RightButton:
+                if index is not None:
+                    self._remove_point(index)
+                elif not self.is_dragging and (i := self._section_at(position)) is not None:
+                    self.shape_requested.emit(i, event.globalPosition().toPoint())
             elif event.button() == Qt.MouseButton.LeftButton:
                 self._selected = index
-                self._origin = list(self.curve.points)
+                self._origin = self.curve
                 self.is_dragging = index is not None
                 self.update()
         elif self.value is not None and event.button() == Qt.MouseButton.LeftButton:
@@ -240,8 +284,8 @@ class Graph(QWidget):
                 self._remove_point(self._selected)
                 return
             if dx or dy:
-                self._origin = list(self.curve.points)
-                temp, percent = self._origin[self._selected]
+                self._origin = self.curve
+                temp, percent = self.curve.points[self._selected]
                 self._move_point(self._selected, temp + dx, percent + dy)
                 return
         elif isinstance(self.value, int) and dy:
@@ -280,8 +324,7 @@ class Graph(QWidget):
             painter.setBrush(fill)
             painter.drawPolygon(QPolygonF([plot.bottomLeft(), *line, plot.bottomRight()]))
         painter.setPen(QPen(QColor(color), width))
-        for start, end in pairwise(line):
-            painter.drawLine(start, end)
+        painter.drawPolyline(QPolygonF(line))
 
     def _paint_curves(self, painter: QPainter, plot: QRectF) -> None:
         curves = self.value.curves
@@ -290,6 +333,9 @@ class Graph(QWidget):
                 self._paint_line(painter, self._line(curve), theme.CURVES[i], 1.2, filled=False)
         color = theme.CURVES[self.index]
         self._paint_line(painter, self._line(self.curve), color, 2)
+        if self._marked is not None and self._marked < len(self.curve.shapes):
+            line = self._section(self.curve, self._marked)
+            self._paint_line(painter, line, color, 5, filled=False)
         self._paint_live(painter, plot)
         for i, point in enumerate(self.curve.points):
             painter.setPen(QPen(QColor(theme.CHROME), 1.5))
@@ -354,3 +400,15 @@ class Graph(QWidget):
         painter.drawRoundedRect(box, 4, 4)
         painter.setPen(QColor(theme.TEXT))
         painter.drawText(box, Qt.AlignmentFlag.AlignCenter, text)
+
+
+def _distance(position: QPointF, line: list[QPointF]) -> float:
+    """To the nearest place on a line of several parts."""
+    return min(_distance_to_part(position, start, end) for start, end in pairwise(line))
+
+
+def _distance_to_part(position: QPointF, start: QPointF, end: QPointF) -> float:
+    along, offset = end - start, position - start
+    squared = QPointF.dotProduct(along, along)
+    t = min(1, max(0, QPointF.dotProduct(offset, along) / squared)) if squared else 0
+    return QLineF(start + along * t, position).length()

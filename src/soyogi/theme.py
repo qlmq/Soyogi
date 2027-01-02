@@ -61,6 +61,17 @@ _ICONS = {
         f'<g {_LINE} stroke-width="1.2"><rect x="2" y="3" width="12" height="10" rx="1"/>'
         '<path d="M8.5 3v10"/></g>',
     ),
+    # Shapes of a curve between two points
+    "linear": (16, f'<path {_LINE} stroke-width="1.3" d="M2.5 13L13.5 3"/>'),
+    "step": (16, f'<path {_LINE} stroke-width="1.3" d="M2.5 13h11V3"/>'),
+    "slow-ends": (16, f'<path {_LINE} stroke-width="1.3" d="M2.5 13C8 13 8 3 13.5 3"/>'),
+    "fast-start": (16, f'<path {_LINE} stroke-width="1.3" d="M2.5 13C4 5 7 3 13.5 3"/>'),
+    "fast-end": (16, f'<path {_LINE} stroke-width="1.3" d="M2.5 13C9 13 12 11 13.5 3"/>'),
+    "smooth": (
+        16,
+        f'<path {_LINE} stroke-width="1.3" d="M2 13.5C4.5 13.5 5 10.5 8 9S11.5 2.5 14 2.5"/>'
+        '<circle cx="8" cy="9" r="1.9" fill="{c}"/>',
+    ),
     "minimize": (10, f'<path {_LINE} d="M0.5 5.5h9"/>'),
     "close": (10, f'<path {_LINE} d="M0.5 0.5l9 9M9.5 0.5l-9 9"/>'),
 }
@@ -179,6 +190,8 @@ QMenu::indicator:non-exclusive {{ border: 1px solid {FAINT}; border-radius: 4px;
 QMenu::indicator:non-exclusive:checked {{
     background: {ACCENT}; border-color: {ACCENT}; image: url("{_CHECK}");
 }}
+QMenu::icon {{ padding: 2px; margin-left: 6px; border-radius: 4px; }}
+QMenu::icon:checked {{ background: {ACCENT}; }}
 QMenu {{ background: {POPUP}; color: {TEXT}; border: 1px solid {BORDER}; padding: 4px; }}
 QMenu::item {{ padding: 5px 20px 5px 12px; border-radius: 4px; }}
 QMenu::item:selected {{ background: {HOVER}; }}

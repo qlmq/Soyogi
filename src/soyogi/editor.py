@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from dataclasses import replace
 
-from PySide6.QtCore import QEvent, QSignalBlocker, QSize, Qt, QTimer, Signal
+from PySide6.QtCore import QEvent, QPoint, QSignalBlocker, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QAction, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QButtonGroup,
@@ -23,7 +23,7 @@ from PySide6.QtWidgets import (
 from soyogi import texts, theme
 from soyogi.config import Value
 from soyogi.controller import Controller
-from soyogi.curve import CurveSet
+from soyogi.curve import CurveSet, Shape
 from soyogi.graph import WIDTH, Graph
 from soyogi.i18n import tr
 
@@ -34,7 +34,7 @@ AUTO = type(None)  # Kind of value of a fan that is left to the BIOS or driver
 
 def hint_text(value: Value) -> str:
     if isinstance(value, CurveSet):
-        return tr("Drag to move, double-click to add a point, right-click to delete")
+        return tr("Double-click: add a point, right-click: delete it or reshape a line")
     return "" if value is None else tr("Drag the line up or down, or enter a number")
 
 
@@ -89,6 +89,10 @@ class Editor(QWidget):
         self.graph.started.connect(self._start_edit)
         self.graph.edited.connect(self._on_graph)
         self.graph.curve_selected.connect(self.show_reading)
+        self.graph.shape_requested.connect(self._ask_shape)
+        self.shape_menu = QMenu(self)
+        self.shape_menu.aboutToHide.connect(lambda: self.graph.mark(None))
+        self.all_shapes_menu = QMenu(tr("Whole curve"), self.shape_menu)
         self.hint = QLabel()
         self.hint.setObjectName("hint")
         layout = QVBoxLayout(self)
@@ -380,6 +384,7 @@ class Editor(QWidget):
     def cancel(self) -> None:
         """Drop a change that is still waiting, as the settings were replaced meanwhile."""
         self._timer.stop()
+        self.shape_menu.close()
         self.graph.is_dragging = False
         with QSignalBlocker(self.spin):
             self.spin.interpretText()  # A typed number would be handed over on losing the focus
@@ -430,6 +435,32 @@ class Editor(QWidget):
 
     def _set_hold(self, seconds: int) -> None:
         self._set_curves(self.graph.with_curve(replace(self.graph.curve, hold=seconds)))
+
+    def _ask_shape(self, index: int, position: QPoint) -> None:
+        """Offer the shapes for the line from a point to the next, and for all of them."""
+        self.shape_menu.clear()
+        self._add_shapes(self.shape_menu, {index})
+        everything = range(len(self.graph.curve.shapes))
+        if len(everything) > 1:
+            self.all_shapes_menu.clear()
+            self._add_shapes(self.all_shapes_menu, everything)
+            self.shape_menu.addSeparator()
+            self.shape_menu.addMenu(self.all_shapes_menu)
+        self.graph.mark(index)
+        self.shape_menu.popup(position)
+
+    def _add_shapes(self, menu: QMenu, indexes: Collection[int]) -> None:
+        current = {self.graph.curve.shapes[i] for i in indexes}
+        for shape in Shape:
+            action = menu.addAction(theme.icon(shape), texts.shape(shape))
+            action.setCheckable(True)
+            action.setChecked(current == {shape})
+            action.triggered.connect(lambda _=False, s=shape: self._set_shape(indexes, s))
+
+    def _set_shape(self, indexes: Collection[int], shape: Shape) -> None:
+        curve = self.graph.curve
+        shapes = tuple(shape if i in indexes else old for i, old in enumerate(curve.shapes))
+        self._set_curves(self.graph.with_curve(replace(curve, shapes=shapes)))
 
     def _fill_sources(self, index: int) -> None:
         self._select_curve(index)
